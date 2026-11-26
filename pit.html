@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d12">
-  <title>ピット画面 Ver33 - GPS自動ラップ計測</title>
+  <title>ピット画面 Ver35 - GPS自動ラップ計測</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.3.0/dist/maplibre-gl.css">
   <style>
@@ -71,6 +71,9 @@
     .race-course-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
     .race-course-heading span { color: #ef4444; font-size: 11px; font-weight: 800; letter-spacing: .12em; }
     #lapCourseFrame { display: block; width: 100%; height: 100%; min-height: 300px; border: 0; border-radius: 6px; background: #090b0e; }
+    .race-course-panel { display: flex; flex-direction: column; }
+    #lapCourseFrame { flex: 1 1 300px; height: auto; min-height: 300px; overflow: hidden; position: relative; }
+    #lapCourseFrame #map { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 6px; }
     .race-course-panel .hint { color: #9ca3af; margin-bottom: 0; }
 
     .lap-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0; padding:12px; background:#0b131b; border:1px solid #344554; border-radius:9px; }
@@ -221,7 +224,7 @@
       <div class="gps-value"><small>測位精度</small><strong id="gpsAccuracy">---</strong></div>
       <div class="gps-value"><small>最終受信</small><strong id="gpsReceivedAt">---</strong></div>
     </div>
-    <div id="map" aria-label="車両GPS位置マップ"></div>
+    <div id="gpsMapHost"><div id="map" aria-label="車両GPS位置マップ"></div></div>
     <p class="hint">地図：OpenFreeMap Liberty / OpenMapTiles / OpenStreetMap。地図表示にはインターネット接続が必要です。OpenFreeMapの公開インスタンスは無料ですが、稼働保証（SLA）はありません。</p>
     <p id="mapError" class="map-error" hidden></p>
   </section>
@@ -239,8 +242,8 @@
     <div class="race-overview">
       <div class="race-course-panel" aria-label="選択中サーキットのコース図">
         <div class="race-course-heading"><strong id="lapCircuitName">エビス東コース</strong><span>LIVE GPS</span></div>
-        <iframe id="lapCourseFrame" title="公式コース図" src="https://www.ebisu-circuit.com/c-images/higashi.pdf"></iframe>
-        <p class="hint">公式配布のコース図を表示しています。GPSマーカーの重ね合わせは、図面と緯度・経度の位置合わせを確認してから追加します。</p>
+        <div id="lapCourseFrame" aria-label="車両GPS位置マップ"></div>
+        <p class="hint">地図・GPSページと同じ地図、車両位置、走行軌跡を表示しています。</p>
       </div>
       <div class="race-dashboard" aria-label="チーム総合成績">
       <div class="race-metric"><small>チーム平均ラップ</small><strong id="teamAverageLap">---</strong><span>全有効ラップの平均</span></div>
@@ -742,7 +745,18 @@
       document.getElementById(id).classList.toggle("active", active);
       document.getElementById(id).setAttribute("aria-pressed", String(active));
     });
-    if (view === "map") setTimeout(() => map.invalidateSize(), 100);
+    // 同じLeaflet地図を表示先へ移動するため、位置・ズーム・軌跡は共有される。
+    if (view === "map" || view === "lap") {
+      const host = document.getElementById(view === "lap" ? "lapCourseFrame" : "gpsMapHost");
+      const mapElement = document.getElementById("map");
+      const center = map.getCenter();
+      if (mapElement.parentElement !== host) host.appendChild(mapElement);
+      requestAnimationFrame(() => {
+        if (mapElement.parentElement !== host || host.closest('[hidden]')) return;
+        map.invalidateSize({ pan: false });
+        map.setView(followEnabled && currentLatLng ? currentLatLng : center, map.getZoom(), { animate: false });
+      });
+    }
   }
   document.getElementById("showMapButton").addEventListener("click", () => {
     setMainView("map");
@@ -787,10 +801,12 @@
   document.getElementById("circuitSelect").addEventListener("change", event => {
     const circuit = circuits[event.target.value];
     if (!circuit) return;
-    map.setView(circuit.center, circuit.zoom);
-    document.getElementById("lapCourseFrame").src = circuit.courseMap;
+    // サーキット選択時はGPS追従を解除し、選択したコースを表示する。
+    followEnabled = false;
+    document.getElementById("followButton").textContent = "自動追従：オフ";
+    map.stop();
+    map.setView(circuit.center, circuit.zoom, { animate: false });
     document.getElementById("lapCircuitName").textContent = circuit.name;
-    if (followEnabled && currentLatLng) map.panTo(currentLatLng);
   });
 
   document.getElementById("followButton").addEventListener("click", () => {
@@ -1131,5 +1147,6 @@
 
   setTimeout(() => map.invalidateSize(), 500);
 </script>
-<!-- Ver33：TC2000 GPS自動ラップ計測・ピット入口判定 -->\n</body>
+<!-- Ver35：サーキット選択時にGPS追従を解除してコース中心を表示 -->
+</body>
 </html>
