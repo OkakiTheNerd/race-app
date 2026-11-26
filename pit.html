@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d12">
-  <title>ピット画面 - GPSモニター</title>
+  <title>ピット画面 Ver33 - GPS自動ラップ計測</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.3.0/dist/maplibre-gl.css">
   <style>
@@ -72,6 +72,16 @@
     .race-course-heading span { color: #ef4444; font-size: 11px; font-weight: 800; letter-spacing: .12em; }
     #lapCourseFrame { display: block; width: 100%; height: 100%; min-height: 300px; border: 0; border-radius: 6px; background: #090b0e; }
     .race-course-panel .hint { color: #9ca3af; margin-bottom: 0; }
+
+    .lap-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0; padding:12px; background:#0b131b; border:1px solid #344554; border-radius:9px; }
+    .lap-controls label { color:#aebdca; font-size:13px; font-weight:700; }
+    .lap-controls select { min-width:130px; }
+    #autoLapStatus { display:inline-block; min-width:220px; color:#67e8f9; font-weight:800; }
+    #autoLapStatus.warning { color:#fbbf24; }
+    #autoLapStatus.error { color:#fca5a5; }
+    .lap-table input[type="number"] { width:82px; padding:6px; border:1px solid #435363; border-radius:5px; background:#09121a; color:#e8eef5; text-align:right; }
+    .lap-table input[type="checkbox"] { width:18px; height:18px; accent-color:#06b6d4; }
+    .lap-small-note { color:#91a0af; font-size:12px; }
     @media (max-width: 700px) { .race-overview { grid-template-columns: 1fr; grid-template-rows: auto; } .race-dashboard, .race-course-panel { grid-column: 1; } .race-course-panel { grid-row: 1; } .race-dashboard { grid-row: 2; } #lapCourseFrame { height: 260px; min-height: 260px; } }
     @media (max-width: 650px) { body { padding: 8px; } .panel { padding: 12px; } #map { min-height: 360px; height: 60vh; } #messageInput { min-height: 150px; } .race-dashboard { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     /* 全ページ共通：ブラック＆レーシングアクセント */
@@ -218,7 +228,14 @@
 
   <section class="panel lap-screen" id="lapView" hidden>
     <h2>ENDURANCE LIVE TIMING</h2>
-    <p class="hint">チーム全体のレース状況とドライバー別成績。GPSラップ計測・燃料記録との連携欄です。</p>
+    <p class="hint">TC2000はGPSでスタート／フィニッシュラインを自動検知して周回を記録します。ピット入口ラインはピットイン判定専用です。</p>
+    <div class="lap-controls">
+      <label for="lapDriverSelect">現在のドライバー</label>
+      <select id="lapDriverSelect" aria-label="現在のドライバー"></select>
+      <strong id="autoLapStatus" class="warning">TC2000を選択してください</strong>
+      <button type="button" id="resetLapTimingButton">計測基準をリセット</button>
+    </div>
+    <p class="lap-small-note">最初のスタート／フィニッシュ通過で計測開始し、次の通過からラップを記録します。計測基準のリセットでは記録済みラップは消えません。</p>
     <div class="race-overview">
       <div class="race-course-panel" aria-label="選択中サーキットのコース図">
         <div class="race-course-heading"><strong id="lapCircuitName">エビス東コース</strong><span>LIVE GPS</span></div>
@@ -259,7 +276,7 @@
         <tbody id="lapHistoryBody"><tr><td colspan="7">ラップデータ待ち</td></tr></tbody>
       </table>
     </div>
-    <p class="metric-note">※現在は成績表示エリアの追加段階です。数値はラップ自動計測・給油記録・レース開始設定との接続後に集計されます。燃料残は自動推定値を手動修正できる設計にします。</p>
+    <p class="metric-note">ラップ履歴はピットPCのブラウザーに保存されます。タイヤ交換・給油量・燃料残は履歴表から手動入力できます。別のPCやブラウザーとは自動共有されません。</p>
   </section>
 
   <section class="panel" id="driverView" hidden>
@@ -303,7 +320,12 @@
 
   const circuits = {
     ebisu: { name: "エビス東コース", center: [37.644224, 140.372278], zoom: 16, courseMap: "https://www.ebisu-circuit.com/c-images/higashi.pdf" },
-    tsukuba: { name: "筑波サーキット（コース2000）", center: [36.150845, 139.919699], zoom: 16, courseMap: "https://www.tsukuba-circuit.jp/guide/img/guidemap2000.jpg?26=" }
+    tsukuba: {
+      name: "筑波サーキット（コース2000）", center: [36.150845, 139.919699], zoom: 16,
+      courseMap: "https://www.tsukuba-circuit.jp/guide/img/guidemap2000.jpg?26=",
+      startFinish: [[36.150192356432996, 139.91938294702746], [36.15013924957477, 139.91969732353027]],
+      pitEntry: [[36.148781814788876, 139.9211659911885], [36.14880224220856, 139.9210939906328]]
+    }
   };
 
   let db = null;
@@ -415,6 +437,7 @@
       item.append(label, input, fuelInput, registrationStatus, register, remove);
       driverRoster.appendChild(item);
     });
+    if (typeof refreshLapDriverOptions === "function") refreshLapDriverOptions();
   }
   document.getElementById("addDriverButton").addEventListener("click", () => {
     let suffix = drivers.length + 1;
@@ -424,7 +447,285 @@
     saveDrivers();
     renderDrivers();
   });
+
+  // TC2000 GPS自動ラップ計測（ピットPC側でGPS位置を受信して判定）
+  const LAP_STORAGE_KEY = "endurancePitLapHistory_v1";
+  const lapDriverSelect = document.getElementById("lapDriverSelect");
+  const autoLapStatus = document.getElementById("autoLapStatus");
+  let lapRecords = loadLapRecords();
+  let previousTimingPoint = null;
+  let previousTimingAt = 0;
+  let lapTimingStartedAt = null;
+  let pitEntryPending = false;
+  let lastFinishCrossingAt = 0;
+  let lastPitCrossingAt = 0;
+  let nextStintNumber = 1;
+  const MIN_LAP_INTERVAL_MS = 30000;
+  const MAX_TIMING_ACCURACY_M = 35;
+
+  function loadLapRecords() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAP_STORAGE_KEY) || "[]");
+      return Array.isArray(saved) ? saved.filter(row => row && Number.isFinite(Number(row.lapTimeMs))) : [];
+    } catch (error) {
+      console.warn("ラップ履歴の読み込みに失敗:", error);
+      return [];
+    }
+  }
+  function saveLapRecords() {
+    try {
+      localStorage.setItem(LAP_STORAGE_KEY, JSON.stringify(lapRecords));
+    } catch (error) {
+      console.error("ラップ履歴を保存できません:", error);
+      autoLapStatus.textContent = "ラップ履歴を保存できません（ブラウザー容量を確認）";
+      autoLapStatus.className = "error";
+    }
+  }
+  function refreshLapDriverOptions() {
+    const previous = lapDriverSelect.value;
+    const placeholder = new Option("未選択", "");
+    lapDriverSelect.replaceChildren(placeholder);
+    const available = drivers.filter(driver => driver.initial && driver.initial.trim());
+    available.forEach(driver => {
+      const option = document.createElement("option");
+      option.value = driver.id;
+      option.textContent = `${driver.initial}${driver.registered ? "" : "（未登録）"}`;
+      lapDriverSelect.appendChild(option);
+    });
+    if (available.some(driver => driver.id === previous)) lapDriverSelect.value = previous;
+    else lapDriverSelect.value = "";
+  }
   renderDrivers();
+
+  function selectedLapDriver() {
+    return drivers.find(driver => driver.id === lapDriverSelect.value) || null;
+  }
+  function formatLapTime(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "---";
+    const total = ms / 1000;
+    const minutes = Math.floor(total / 60);
+    const seconds = (total % 60).toFixed(3).padStart(6, "0");
+    return `${minutes}:${seconds}`;
+  }
+  function renderLapRecords() {
+    const body = document.getElementById("lapHistoryBody");
+    body.replaceChildren();
+    if (!lapRecords.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.textContent = "ラップデータ待ち";
+      tr.appendChild(td);
+      body.appendChild(tr);
+    } else {
+      [...lapRecords].reverse().forEach(record => {
+        const tr = document.createElement("tr");
+        const values = [
+          String(record.lapNumber),
+          formatLapTime(Number(record.lapTimeMs)),
+          record.driverInitial || "未選択"
+        ];
+        values.forEach(value => {
+          const td = document.createElement("td");
+          td.textContent = value;
+          tr.appendChild(td);
+        });
+        const pitTd = document.createElement("td");
+        pitTd.textContent = record.pitIn ? "ピットイン周回" : "通常";
+        tr.appendChild(pitTd);
+
+        const tireTd = document.createElement("td");
+        const tire = document.createElement("input");
+        tire.type = "checkbox";
+        tire.checked = record.tireChange === true;
+        tire.setAttribute("aria-label", `第${record.lapNumber}周 タイヤ交換`);
+        tire.addEventListener("change", () => {
+          record.tireChange = tire.checked;
+          saveLapRecords();
+        });
+        tireTd.appendChild(tire);
+        tr.appendChild(tireTd);
+
+        [ ["fuelAdded", "給油量"], ["fuelRemaining", "燃料残"] ].forEach(([key, label]) => {
+          const td = document.createElement("td");
+          const input = document.createElement("input");
+          input.type = "number";
+          input.min = "0";
+          input.step = "0.1";
+          input.value = record[key] == null ? "" : String(record[key]);
+          input.placeholder = "L";
+          input.setAttribute("aria-label", `第${record.lapNumber}周 ${label}`);
+          input.addEventListener("change", () => {
+            record[key] = input.value === "" ? null : Math.max(0, Number(input.value));
+            saveLapRecords();
+          });
+          td.appendChild(input);
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    const valid = lapRecords.filter(row => Number(row.lapTimeMs) > 0);
+    document.getElementById("teamAverageLap").textContent = valid.length
+      ? formatLapTime(valid.reduce((sum, row) => sum + Number(row.lapTimeMs), 0) / valid.length) : "---";
+    document.getElementById("teamBestLap").textContent = valid.length
+      ? formatLapTime(Math.min(...valid.map(row => Number(row.lapTimeMs)))) : "---";
+
+    // ドライバー別成績は、ドライバー交代ごとのスティント単位で集計
+    const summaryBody = document.getElementById("driverSummaryBody");
+    summaryBody.replaceChildren();
+    const stints = [];
+    lapRecords.forEach(row => {
+      let stint = stints[stints.length - 1];
+      if (!stint || stint.stintId !== row.stintId) {
+        stint = { stintId: row.stintId, initial: row.driverInitial || "未選択", laps: [] };
+        stints.push(stint);
+      }
+      stint.laps.push(row);
+    });
+    stints.forEach((stint, index) => {
+      const times = stint.laps.map(row => Number(row.lapTimeMs));
+      const tr = document.createElement("tr");
+      [ `${stint.initial}（${index + 1}）`,
+        formatLapTime(times.reduce((a, b) => a + b, 0) / times.length),
+        String(times.length),
+        formatLapTime(times.reduce((a, b) => a + b, 0)),
+        formatLapTime(Math.min(...times))
+      ].forEach(value => {
+        const td = document.createElement("td");
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      summaryBody.appendChild(tr);
+    });
+    if (!stints.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = "ラップデータ待ち";
+      tr.appendChild(td);
+      summaryBody.appendChild(tr);
+    }
+  }
+  function setAutoLapStatus(message, type = "") {
+    autoLapStatus.textContent = message;
+    autoLapStatus.className = type;
+  }
+
+  // 緯度経度を局所平面座標（メートル）に変換して線分交差を判定
+  function toLocalXY(point, referenceLat) {
+    const lat = Number(point[0]);
+    const lng = Number(point[1]);
+    const cosLat = Math.cos(referenceLat * Math.PI / 180);
+    return { x: lng * 111320 * cosLat, y: lat * 110540 };
+  }
+  function orientation(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  }
+  function between(a, b, value) {
+    return value >= Math.min(a, b) - 0.01 && value <= Math.max(a, b) + 0.01;
+  }
+  function segmentsCross(p1, p2, lineA, lineB) {
+    const refLat = (p1[0] + p2[0] + lineA[0] + lineB[0]) / 4;
+    const a = toLocalXY(p1, refLat), b = toLocalXY(p2, refLat);
+    const c = toLocalXY(lineA, refLat), d = toLocalXY(lineB, refLat);
+    const o1 = orientation(a, b, c), o2 = orientation(a, b, d);
+    const o3 = orientation(c, d, a), o4 = orientation(c, d, b);
+    const straddle1 = (o1 <= 0 && o2 >= 0) || (o1 >= 0 && o2 <= 0);
+    const straddle2 = (o3 <= 0 && o4 >= 0) || (o3 >= 0 && o4 <= 0);
+    if (!straddle1 || !straddle2) return false;
+    return between(a.x, b.x, c.x) || between(a.x, b.x, d.x) ||
+           between(c.x, d.x, a.x) || between(c.x, d.x, b.x) ||
+           between(a.y, b.y, c.y) || between(a.y, b.y, d.y) ||
+           between(c.y, d.y, a.y) || between(c.y, d.y, b.y);
+  }
+
+  function handleTimingCrossings(point, accuracy) {
+    const circuitKey = document.getElementById("circuitSelect").value;
+    const circuit = circuits[circuitKey];
+    if (circuitKey !== "tsukuba" || !circuit || !circuit.startFinish || !circuit.pitEntry) {
+      previousTimingPoint = null;
+      setAutoLapStatus("TC2000を選択してください", "warning");
+      return;
+    }
+    if (accuracy != null && Number.isFinite(accuracy) && accuracy > MAX_TIMING_ACCURACY_M) {
+      previousTimingPoint = null;
+      setAutoLapStatus(`GPS精度が不足（${Math.round(accuracy)}m / 目安${MAX_TIMING_ACCURACY_M}m以内）`, "warning");
+      return;
+    }
+    const current = [point.lat, point.lng];
+    if (!previousTimingPoint || Date.now() - previousTimingAt > 15000) {
+      previousTimingPoint = current;
+      previousTimingAt = Date.now();
+      setAutoLapStatus("GPS受信中：ライン通過待ち", "warning");
+      return;
+    }
+    const now = Date.now();
+    previousTimingAt = now;
+    if (Math.hypot((current[0]-previousTimingPoint[0])*110540,(current[1]-previousTimingPoint[1])*90000) < 2) return;
+    const crossedPit = segmentsCross(previousTimingPoint, current, circuit.pitEntry[0], circuit.pitEntry[1]);
+    const crossedFinish = segmentsCross(previousTimingPoint, current, circuit.startFinish[0], circuit.startFinish[1]);
+
+    if (crossedPit && now - lastPitCrossingAt > 10000) {
+      pitEntryPending = true;
+      lastPitCrossingAt = now;
+      setAutoLapStatus("ピット入口を検知：次の計測ライン通過をピットイン周回にします");
+    }
+
+    if (crossedFinish && now - lastFinishCrossingAt > MIN_LAP_INTERVAL_MS) {
+      lastFinishCrossingAt = now;
+      if (lapTimingStartedAt === null) {
+        lapTimingStartedAt = now;
+        pitEntryPending = false;
+        setAutoLapStatus("計測開始：次の通過で第1周を記録");
+      } else {
+        const lapTimeMs = now - lapTimingStartedAt;
+        lapTimingStartedAt = now;
+        const driver = selectedLapDriver();
+        const previousRecord = lapRecords[lapRecords.length - 1];
+        const stintId = previousRecord && previousRecord.driverId === (driver ? driver.id : null)
+          ? previousRecord.stintId : `stint-${now}-${nextStintNumber++}`;
+        const record = {
+          lapNumber: lapRecords.length + 1,
+          lapTimeMs,
+          driverId: driver ? driver.id : null,
+          driverInitial: driver ? driver.initial : "未選択",
+          stintId,
+          pitIn: pitEntryPending,
+          tireChange: false,
+          fuelAdded: null,
+          fuelRemaining: null,
+          recordedAt: now
+        };
+        lapRecords.push(record);
+        pitEntryPending = false;
+        saveLapRecords();
+        renderLapRecords();
+        setAutoLapStatus(`第${record.lapNumber}周を記録：${formatLapTime(lapTimeMs)}${record.pitIn ? "／ピットイン周回" : ""}`);
+      }
+    }
+    previousTimingPoint = current;
+  }
+
+  document.getElementById("resetLapTimingButton").addEventListener("click", () => {
+    lapTimingStartedAt = null;
+    previousTimingPoint = null;
+    pitEntryPending = false;
+    lastFinishCrossingAt = 0;
+    lastPitCrossingAt = 0;
+    setAutoLapStatus("計測基準をリセットしました。次のライン通過から再計測します", "warning");
+  });
+  document.getElementById("circuitSelect").addEventListener("change", () => {
+    previousTimingPoint = null;
+    lapTimingStartedAt = null;
+    pitEntryPending = false;
+    lastFinishCrossingAt = 0;
+    lastPitCrossingAt = 0;
+    setAutoLapStatus(document.getElementById("circuitSelect").value === "tsukuba"
+      ? "TC2000選択中：GPSライン通過待ち" : "エビス東は計測ライン未設定です", "warning");
+  });
+  renderLapRecords();
 
   // 地図画面とラップ管理画面の切り替え
   const mapView = document.getElementById("mapView");
@@ -769,6 +1070,8 @@
       }
     }
 
+    handleTimingCrossings(point, Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null);
+
     if (followEnabled) map.panTo(point, { animate: true, duration: 0.45 });
   }
 
@@ -828,5 +1131,5 @@
 
   setTimeout(() => map.invalidateSize(), 500);
 </script>
-</body>
+<!-- Ver33：TC2000 GPS自動ラップ計測・ピット入口判定 -->\n</body>
 </html>
