@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d12">
-  <title>ピット画面 Ver35 - GPS自動ラップ計測</title>
+  <title>ピット画面 Ver36 - GPS自動ラップ計測</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.3.0/dist/maplibre-gl.css">
   <style>
@@ -158,6 +158,23 @@
     .conversation-list .history-delete { float: right; margin: -3px -5px 3px 8px; }
     .conversation-empty { color: #91a0af; font-size: 13px; padding: 12px 4px; }
     @media (max-width: 900px) { .message-conversations { grid-template-columns: 1fr; } }
+    .timing-legend { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; margin:6px 0 0; font-size:11px; line-height:1.4; color:#aebdca; }
+    .timing-legend[hidden] { display:none; }
+    .timing-legend span { display:inline-flex; align-items:center; gap:4px; }
+    .timing-legend i { display:inline-block; width:18px; height:3px; border-radius:1px; }
+    .timing-legend .finish-swatch { background:#22d3ee; }
+    .timing-legend .pit-swatch { background:#fb923c; }
+    .race-settings { margin-top:24px; padding:16px; border:1px solid #344454; border-radius:8px; }
+    .race-setting-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .race-setting-grid label { display:flex; flex-direction:column; gap:5px; color:#aebdca; font-size:13px; }
+    .race-setting-grid input { box-sizing:border-box; width:100%; background:#131d27; color:#f8fafc; border:1px solid #344454; border-radius:5px; padding:9px; color-scheme:dark; }
+    .race-setting-preview { margin:12px 0; text-align:center; }
+    .race-setting-actions { display:flex; gap:10px; }
+    .race-setting-actions button { flex:1; }
+    #raceStartButton { background:#166534; color:white; }
+    #raceResetButton { background:#25303a; color:white; }
+    .race-setting-actions button:disabled { opacity:.45; cursor:not-allowed; }
+    #raceTimeRemaining { font-size:clamp(16px,2vw,26px); white-space:nowrap; }
   </style>
 </head>
 <body>
@@ -167,7 +184,7 @@
   <nav class="view-nav" aria-label="画面切り替え">
     <button type="button" id="showMessageButton" aria-pressed="false">メッセージ送信</button>
     <button type="button" id="showLapButton" aria-pressed="false">ラップ管理・チーム成績</button>
-    <button type="button" id="showDriverButton" aria-pressed="false">ドライバー登録</button>
+    <button type="button" id="showDriverButton" aria-pressed="false">各種設定</button>
     <button type="button" class="active" id="showMapButton" aria-pressed="true">地図・GPS</button>
   </nav>
 
@@ -225,17 +242,18 @@
       <div class="gps-value"><small>最終受信</small><strong id="gpsReceivedAt">---</strong></div>
     </div>
     <div id="gpsMapHost"><div id="map" aria-label="車両GPS位置マップ"></div></div>
+        <div class="timing-legend" hidden><span><i class="finish-swatch" aria-hidden="true"></i>：スタートフィニッシュライン</span><span><i class="pit-swatch" aria-hidden="true"></i>：ピットロード入口ライン</span></div>
     <p class="hint">地図：OpenFreeMap Liberty / OpenMapTiles / OpenStreetMap。地図表示にはインターネット接続が必要です。OpenFreeMapの公開インスタンスは無料ですが、稼働保証（SLA）はありません。</p>
     <p id="mapError" class="map-error" hidden></p>
   </section>
 
   <section class="panel lap-screen" id="lapView" hidden>
     <h2>ENDURANCE LIVE TIMING</h2>
-    <p class="hint">TC2000はGPSでスタート／フィニッシュラインを自動検知して周回を記録します。ピット入口ラインはピットイン判定専用です。</p>
+    <p class="hint">TC2000・エビス東はGPSでスタート／フィニッシュラインを自動検知して周回を記録します。ピット入口ラインはピットイン判定専用です。</p>
     <div class="lap-controls">
       <label for="lapDriverSelect">現在のドライバー</label>
       <select id="lapDriverSelect" aria-label="現在のドライバー"></select>
-      <strong id="autoLapStatus" class="warning">TC2000を選択してください</strong>
+      <strong id="autoLapStatus" class="warning">GPSライン通過待ち</strong>
       <button type="button" id="resetLapTimingButton">計測基準をリセット</button>
     </div>
     <p class="lap-small-note">最初のスタート／フィニッシュ通過で計測開始し、次の通過からラップを記録します。計測基準のリセットでは記録済みラップは消えません。</p>
@@ -243,6 +261,7 @@
       <div class="race-course-panel" aria-label="選択中サーキットのコース図">
         <div class="race-course-heading"><strong id="lapCircuitName">エビス東コース</strong><span>LIVE GPS</span></div>
         <div id="lapCourseFrame" aria-label="車両GPS位置マップ"></div>
+        <div class="timing-legend" hidden><span><i class="finish-swatch" aria-hidden="true"></i>：スタートフィニッシュライン</span><span><i class="pit-swatch" aria-hidden="true"></i>：ピットロード入口ライン</span></div>
         <p class="hint">地図・GPSページと同じ地図、車両位置、走行軌跡を表示しています。</p>
       </div>
       <div class="race-dashboard" aria-label="チーム総合成績">
@@ -250,7 +269,7 @@
       <div class="race-metric"><small>チームベストラップ</small><strong id="teamBestLap">---</strong><span>最速ラップ</span></div>
       <div class="race-metric"><small>平均燃費</small><strong id="teamFuelAverage">---</strong><span>km / L</span></div>
       <div class="race-metric"><small>推定残り走行可能周回数</small><strong id="remainingLaps">---</strong><span>燃料残 × km/L ÷ コース距離</span></div>
-      <div class="race-metric"><small>レース残り時間</small><strong id="raceTimeRemaining">---</strong><span>設定したレース終了時刻まで</span></div>
+      <div class="race-metric"><small id="raceTimeLabel">スタートまで</small><strong id="raceTimeRemaining">--時間--分</strong><span id="raceTimeNote">予定スタート時刻まで</span></div>
       </div>
     </div>
 
@@ -283,12 +302,24 @@
   </section>
 
   <section class="panel" id="driverView" hidden>
-    <h2>レース前ドライバー登録</h2>
+    <h2>各種設定</h2><h3>レース前ドライバー登録</h3>
     <p class="hint">初期8名。イニシャルとドライバー別の推定燃費（km/L）を登録できます。人数も追加・削除でき、登録内容はこのブラウザーに保存されます。</p>
     <div class="driver-roster-head" aria-hidden="true"><span>ドライバー</span><span class="driver-initial-heading">イニシャル</span><span class="driver-fuel-heading">推定燃費 km/L</span></div>
     <div id="driverRoster" class="driver-roster" aria-label="ドライバー登録一覧"></div>
     <button type="button" id="addDriverButton">＋ ドライバー追加</button>
     <span id="driverRosterStatus" role="status" aria-live="polite"></span>
+    <section class="race-settings">
+      <h3>レース時間設定</h3>
+      <div class="race-setting-grid">
+        <label>開催日<input id="raceDate" type="date"></label>
+        <label>予定スタート時刻<input id="raceStartTime" type="time"></label>
+        <label>レース時間（時間）<input id="raceHours" type="number" min="0" max="999" step="1" value="12"></label>
+        <label>レース時間（分）<input id="raceMinutes" type="number" min="0" max="59" step="1" value="0"></label>
+      </div>
+      <div class="race-metric race-setting-preview"><small id="racePreviewLabel">スタートまで</small><strong id="racePreviewValue">--時間--分</strong></div>
+      <div class="race-setting-actions"><button type="button" id="raceStartButton">▶ START</button><button type="button" id="raceResetButton">RESET</button></div>
+      <p class="hint" id="raceSettingStatus" role="status">設定は自動保存されます。開始は手動のみです。</p>
+    </section>
   </section>
 </main>
 
@@ -322,7 +353,7 @@
   };
 
   const circuits = {
-    ebisu: { name: "エビス東コース", center: [37.644224, 140.372278], zoom: 16, courseMap: "https://www.ebisu-circuit.com/c-images/higashi.pdf" },
+    ebisu: { name: "エビス東コース", center: [37.644224, 140.372278], zoom: 16, courseMap: "https://www.ebisu-circuit.com/c-images/higashi.pdf", startFinish: [[37.644181841504256,140.37064475309336],[37.64445458397012,140.37084596713487]], pitEntry: [[37.64426088143648,140.37128136816625],[37.64417351434598,140.37122529513618]] },
     tsukuba: {
       name: "筑波サーキット（コース2000）", center: [36.150845, 139.919699], zoom: 16,
       courseMap: "https://www.tsukuba-circuit.jp/guide/img/guidemap2000.jpg?26=",
@@ -451,7 +482,7 @@
     renderDrivers();
   });
 
-  // TC2000 GPS自動ラップ計測（ピットPC側でGPS位置を受信して判定）
+  // 両サーキット GPS自動ラップ計測（ピットPC側でGPS位置を受信して判定）
   const LAP_STORAGE_KEY = "endurancePitLapHistory_v1";
   const lapDriverSelect = document.getElementById("lapDriverSelect");
   const autoLapStatus = document.getElementById("autoLapStatus");
@@ -463,6 +494,8 @@
   let lastFinishCrossingAt = 0;
   let lastPitCrossingAt = 0;
   let nextStintNumber = 1;
+  let activeStintId = null;
+  lapDriverSelect.addEventListener("change", () => { activeStintId = null; });
   const MIN_LAP_INTERVAL_MS = 30000;
   const MAX_TIMING_ACCURACY_M = 35;
 
@@ -647,9 +680,9 @@
   function handleTimingCrossings(point, accuracy) {
     const circuitKey = document.getElementById("circuitSelect").value;
     const circuit = circuits[circuitKey];
-    if (circuitKey !== "tsukuba" || !circuit || !circuit.startFinish || !circuit.pitEntry) {
+    if (!circuit || !circuit.startFinish || !circuit.pitEntry) {
       previousTimingPoint = null;
-      setAutoLapStatus("TC2000を選択してください", "warning");
+      setAutoLapStatus("計測ラインのあるサーキットを選択してください", "warning");
       return;
     }
     if (accuracy != null && Number.isFinite(accuracy) && accuracy > MAX_TIMING_ACCURACY_M) {
@@ -686,9 +719,7 @@
         const lapTimeMs = now - lapTimingStartedAt;
         lapTimingStartedAt = now;
         const driver = selectedLapDriver();
-        const previousRecord = lapRecords[lapRecords.length - 1];
-        const stintId = previousRecord && previousRecord.driverId === (driver ? driver.id : null)
-          ? previousRecord.stintId : `stint-${now}-${nextStintNumber++}`;
+        const stintId = activeStintId || (activeStintId = `stint-${now}-${nextStintNumber++}`);
         const record = {
           lapNumber: lapRecords.length + 1,
           lapTimeMs,
@@ -725,10 +756,55 @@
     pitEntryPending = false;
     lastFinishCrossingAt = 0;
     lastPitCrossingAt = 0;
-    setAutoLapStatus(document.getElementById("circuitSelect").value === "tsukuba"
-      ? "TC2000選択中：GPSライン通過待ち" : "エビス東は計測ライン未設定です", "warning");
+    setAutoLapStatus(circuits[document.getElementById("circuitSelect").value].name + "：GPSライン通過待ち", "warning");
   });
   renderLapRecords();
+
+
+  // レース時計：予定時刻は表示専用、実際の開始は手動のみ。
+  const RACE_CLOCK_KEY = "endurancePitRaceClock_v1";
+  const raceFields = ["raceDate", "raceStartTime", "raceHours", "raceMinutes"].map(id => document.getElementById(id));
+  const raceStartButton = document.getElementById("raceStartButton");
+  const raceResetButton = document.getElementById("raceResetButton");
+  const raceSettingStatus = document.getElementById("raceSettingStatus");
+  let raceClock = { date:"", time:"", hours:"12", minutes:"0", startedAt:null, durationMs:null };
+  try { const saved = JSON.parse(localStorage.getItem(RACE_CLOCK_KEY) || "null"); if (saved && typeof saved === "object") Object.assign(raceClock, saved); } catch (e) { console.warn(e); }
+  if (!Number.isFinite(raceClock.startedAt) || !Number.isFinite(raceClock.durationMs) || raceClock.durationMs <= 0) { raceClock.startedAt=null; raceClock.durationMs=null; }
+  raceFields.forEach((el,i) => el.value = raceClock[["date","time","hours","minutes"][i]]);
+  function saveRaceClock() {
+    try { localStorage.setItem(RACE_CLOCK_KEY, JSON.stringify(raceClock)); raceSettingStatus.textContent="設定は自動保存されます。開始は手動のみです。"; }
+    catch(e) { raceSettingStatus.textContent="保存できません。ページ更新後に復元できない可能性があります。"; }
+  }
+  function raceDuration() {
+    const h=Number(raceClock.hours), m=Number(raceClock.minutes);
+    return raceClock.hours!=="" && raceClock.minutes!=="" && Number.isInteger(h) && Number.isInteger(m) && h>=0 && h<=999 && m>=0 && m<60 ? (h*60+m)*60000 : 0;
+  }
+  function raceClockDisplay(now, state) {
+    const pad=n=>String(n).padStart(2,"0");
+    if(state.startedAt!==null) {
+      const sec=Math.max(0,Math.ceil((state.startedAt+state.durationMs-now)/1000));
+      return {label:"レース残り時間",value:sec?`${pad(Math.floor(sec/3600))}:${pad(Math.floor(sec/60)%60)}:${pad(sec%60)}`:"FINISH",note:sec?"実際のスタート時刻から計算":"レース終了",color:sec?"#22d3ee":"#4ade80"};
+    }
+    const target=state.date && state.time ? new Date(`${state.date}T${state.time}:00+09:00`).getTime() : NaN;
+    const min=Math.ceil((target-now)/60000);
+    return {label:"スタートまで",value:!Number.isFinite(target)?"--時間--分":min<=0?"START待ち":`${pad(Math.floor(min/60))}時間${pad(min%60)}分`,note:"予定スタート時刻まで（日本時間）",color:"#facc15"};
+  }
+  function renderRaceClock() {
+    const d=raceClockDisplay(Date.now(),raceClock);
+    document.getElementById("raceTimeLabel").textContent=d.label;
+    document.getElementById("raceTimeNote").textContent=d.note;
+    document.getElementById("racePreviewLabel").textContent=d.label;
+    for(const id of ["raceTimeRemaining","racePreviewValue"]) { const el=document.getElementById(id); el.textContent=d.value; el.style.color=d.color; }
+    const started=raceClock.startedAt!==null;
+    raceFields.forEach(el=>el.disabled=started);
+    raceStartButton.disabled=started || raceDuration()<=0;
+    raceResetButton.disabled=!started;
+  }
+  raceFields.forEach((el,i)=>el.addEventListener("input",()=>{ if(raceClock.startedAt!==null)return; raceClock[["date","time","hours","minutes"][i]]=el.value; saveRaceClock(); renderRaceClock(); }));
+  raceStartButton.addEventListener("click",()=>{ const duration=raceDuration(); if(raceClock.startedAt!==null || duration<=0)return; if(!confirm("レース時間のカウントダウンを開始しますか？"))return; raceClock.startedAt=Date.now(); raceClock.durationMs=duration; saveRaceClock(); renderRaceClock(); });
+  raceResetButton.addEventListener("click",()=>{ if(!confirm("レース時計をリセットしますか？ ラップ履歴は保持されます。"))return; raceClock.startedAt=null; raceClock.durationMs=null; saveRaceClock(); renderRaceClock(); });
+  renderRaceClock();
+  setInterval(renderRaceClock,1000);
 
   // 地図画面とラップ管理画面の切り替え
   const mapView = document.getElementById("mapView");
@@ -798,8 +874,26 @@
     color: "#e11d48", weight: 4, opacity: 0.85, lineCap: "round", lineJoin: "round"
   }).addTo(map);
 
+  // 計測ラインは自動計測と同じ座標を使用する。
+  map.createPane("timingLinesPane");
+  map.getPane("timingLinesPane").style.zIndex = "450";
+  map.getPane("timingLinesPane").style.pointerEvents = "none";
+  const timingLines = L.layerGroup().addTo(map);
+  function updateTimingLines() {
+    timingLines.clearLayers();
+    const selected = document.getElementById("circuitSelect").value;
+    const circuit = circuits[selected];
+    const visible = !!(circuit?.startFinish && circuit?.pitEntry);
+    document.querySelectorAll(".timing-legend").forEach(el => { el.hidden = !visible; });
+    if (!visible) return;
+    L.polyline(circuit.startFinish, { pane:"timingLinesPane", color:"#22d3ee", weight:4, opacity:1, interactive:false }).addTo(timingLines);
+    L.polyline(circuit.pitEntry, { pane:"timingLinesPane", color:"#fb923c", weight:4, opacity:1, interactive:false }).addTo(timingLines);
+  }
+  updateTimingLines();
+
   document.getElementById("circuitSelect").addEventListener("change", event => {
     const circuit = circuits[event.target.value];
+    updateTimingLines();
     if (!circuit) return;
     // サーキット選択時はGPS追従を解除し、選択したコースを表示する。
     followEnabled = false;
@@ -1147,6 +1241,6 @@
 
   setTimeout(() => map.invalidateSize(), 500);
 </script>
-<!-- Ver35：サーキット選択時にGPS追従を解除してコース中心を表示 -->
+<!-- Ver37：両サーキット計測ライン・各種設定・手動レース時計 -->
 </body>
 </html>
